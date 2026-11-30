@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voxel World — Browser Minecraft</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #020617; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+    #app { width: 100%; height: 100%; position: relative; }
+    canvas.webgl { display: block; width: 100%; height: 100%; }
+
+    #overlay {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: radial-gradient(ellipse at 50% 30%, #0f172a 0%, #020617 70%);
+      color: #e2e8f0; z-index: 30; cursor: pointer; transition: opacity 0.35s;
+    }
+    #overlay.hidden { opacity: 0; pointer-events: none; }
+    #overlay h1 {
+      font-size: clamp(2.4rem, 7vw, 3.8rem); font-weight: 800; letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #4ade80, #22d3ee, #a78bfa);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      margin-bottom: 0.35rem;
+    }
+    #overlay .sub { color: #94a3b8; font-size: 1.05rem; margin-bottom: 1.6rem; }
+    #overlay .hint {
+      font-size: 0.88rem; color: #64748b; text-align: center; line-height: 1.75;
+      max-width: 460px; padding: 1.1rem 1.4rem; border: 1px solid #1e293b;
+      border-radius: 14px; background: rgba(15,23,42,0.7); backdrop-filter: blur(6px);
+    }
+    #overlay .click { margin-top: 1.6rem; color: #4ade80; font-size: 0.95rem; animation: pulse 2.2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:.65} 50%{opacity:1} }
+
+    #hud {
+      position: absolute; inset: 0; pointer-events: none; z-index: 15;
+      display: none; flex-direction: column; justify-content: space-between;
+    }
+    #hud.visible { display: flex; }
+
+    #crosshair {
+      position: absolute; top: 50%; left: 50%; width: 16px; height: 16px;
+      transform: translate(-50%, -50%);
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(255,255,255,0.9);
+      box-shadow: 0 0 3px #000;
+    }
+    #crosshair::before { width: 2px; height: 100%; left: 7px; top: 0; }
+    #crosshair::after { height: 2px; width: 100%; top: 7px; left: 0; }
+
+    #topbar {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      padding: 12px 14px; gap: 12px;
+    }
+    #info {
+      color: #e2e8f0; font-size: 12.5px; text-shadow: 0 1px 3px #000;
+      background: rgba(0,0,0,0.4); padding: 8px 12px; border-radius: 10px;
+      line-height: 1.55; min-width: 160px;
+    }
+    #info span { color: #94a3b8; }
+    #block-name {
+      background: rgba(0,0,0,0.45); color: #f8fafc; font-size: 13px;
+      padding: 6px 14px; border-radius: 8px; text-shadow: 0 1px 2px #000;
+      opacity: 0; transition: opacity 0.25s;
+    }
+    #block-name.show { opacity: 1; }
+
+    #minimap-wrap {
+      position: absolute; top: 12px; right: 12px;
+      width: 140px; height: 140px; border-radius: 12px;
+      border: 2px solid rgba(255,255,255,0.2); overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5); background: #0f172a;
+    }
+    #minimap { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+
+    #bottom {
+      display: flex; flex-direction: column; align-items: center;
+      padding-bottom: 16px; gap: 8px;
+      background: linear-gradient(transparent, rgba(0,0,0,0.55));
+    }
+    #hotbar {
+      display: flex; gap: 5px; justify-content: center;
+    }
+    .slot {
+      width: 52px; height: 52px; border: 2px solid rgba(255,255,255,0.22);
+      background: rgba(0,0,0,0.55); border-radius: 9px; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+    }
+    .slot.selected {
+      border-color: #fbbf24;
+      box-shadow: 0 0 16px rgba(251,191,36,0.5);
+      transform: translateY(-3px);
+    }
+    .slot .icon {
+      width: 34px; height: 34px; border-radius: 5px;
+      box-shadow: inset 0 0 8px rgba(0,0,0,0.35);
+    }
+    .slot .key {
+      position: absolute; top: 2px; left: 5px; font-size: 10px;
+      color: #fff; opacity: 0.55; font-weight: 600;
+    }
+
+    #help {
+      font-size: 11px; color: #94a3b8; text-shadow: 0 1px 2px #000; opacity: 0.75;
+    }
+
+    #time-label {
+      position: absolute; bottom: 90px; right: 14px;
+      font-size: 11px; color: #cbd5e1; text-shadow: 0 1px 2px #000;
+      background: rgba(0,0,0,0.35); padding: 4px 10px; border-radius: 6px;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div id="overlay">
+      <h1>Voxel World</h1>
+      <p class="sub">Ambitious browser Minecraft-like</p>
+      <div class="hint">
+        <strong>WASD</strong> move · <strong>Space</strong> jump · <strong>Shift</strong> sprint<br>
+        <strong>Mouse</strong> look · <strong>LMB</strong> break · <strong>RMB</strong> place<br>
+        <strong>1–9 / Scroll</strong> hotbar · <strong>F</strong> fly · <strong>R</strong> new world<br>
+        Day/night cycle · swimming · minimap · better trees
+      </div>
+      <p class="click">Click to play</p>
+    </div>
+
+    <div id="hud">
+      <div id="topbar">
+        <div id="info">
+          <div>Pos <span id="pos">0, 0, 0</span></div>
+          <div>Chunks <span id="chunks">0</span> · FPS <span id="fps">--</span></div>
+          <div id="mode">Mode: Walk</div>
+        </div>
+        <div id="block-name">Grass</div>
+      </div>
+
+      <div id="crosshair"></div>
+
+      <div id="minimap-wrap">
+        <canvas id="minimap" width="128" height="128"></canvas>
+      </div>
+
+      <div id="time-label">Day</div>
+
+      <div id="bottom">
+        <div id="help">Esc release mouse · R new world · F fly · Swim in water</div>
+        <div id="hotbar"></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
